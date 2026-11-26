@@ -21,6 +21,16 @@
     </div>
     <h1>Dice Roll</h1>
     <nav id="picker" aria-label="Choose a die"></nav>
+    <div id="adv" class="stepper" role="group" aria-label="Advantage or disadvantage" hidden>
+      <button id="dis-btn" type="button" aria-label="Add a disadvantage layer">− Dis</button>
+      <button id="adv-label" type="button" title="Reset to a normal roll" aria-live="polite">Normal</button>
+      <button id="adv-btn" type="button" aria-label="Add an advantage layer">Adv +</button>
+    </div>
+    <div id="count" class="stepper" role="group" aria-label="Number of dice" hidden>
+      <button id="count-minus" type="button" aria-label="One die fewer">−</button>
+      <span id="count-label" aria-live="polite">1 × D20</span>
+      <button id="count-plus" type="button" aria-label="One more die">+</button>
+    </div>
   </header>
 
   <main id="stage" aria-label="Die. Click to roll.">

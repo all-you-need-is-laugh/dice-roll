@@ -279,6 +279,12 @@ const fromUrl = new URLSearchParams(location.search).get('die');
 if (fromUrl && SETS[fromUrl]) setKey = fromUrl;
 let themeKey = THEMES[store.get('dice-theme')] ? store.get('dice-theme') : 'classic';
 let soundOn = store.get('dice-sound') !== 'off';
+// D% advantage layers: > 0 advantage, < 0 disadvantage; each layer adds a tens die.
+const MAX_LAYERS = 4;
+let advMode = THREE.MathUtils.clamp(Math.trunc(Number(store.get('dice-adv')) || 0), -MAX_LAYERS, MAX_LAYERS);
+// How many dice of the chosen type to throw (single-die sets only).
+const MAX_COUNT = 6;
+let diceCount = THREE.MathUtils.clamp(Math.trunc(Number(store.get('dice-count')) || 1), 1, MAX_COUNT);
 setSoundEnabled(soundOn);
 
 let dice = []; // { die, group, body, homeX, radius, spawnT, lastSound }
@@ -308,7 +314,7 @@ function setDice(key) {
     d.die.mesh.geometry.dispose();
     d.die.mesh.material.forEach((m) => { m.map.dispose(); m.dispose(); });
   }
-  const types = SETS[key].dice;
+  const types = diceTypes(key);
   const spacing = 2.2;
   dice = types.map((type, i) => {
     const die = buildDie(type, renderer, THEMES[themeKey]);
@@ -332,7 +338,50 @@ function setDice(key) {
   state = 'idle';
   resultEl.classList.remove('show');
   for (const b of picker.querySelectorAll('button')) b.setAttribute('aria-pressed', String(b.dataset.type === key));
+  renderAdv();
   fitDice(true);
+}
+
+/** The dice thrown for a set: a layered set (D%) gets one extra tens die per advantage layer. */
+function diceTypes(key) {
+  const set = SETS[key];
+  if (!set.layered) return set.dice.length === 1 ? Array(diceCount).fill(set.dice[0]) : set.dice;
+  if (!advMode) return set.dice;
+  const [tens, ones] = set.dice;
+  return [...Array(1 + Math.abs(advMode)).fill(tens), ones];
+}
+
+function advText(mode, short = false) {
+  if (!mode) return short ? '' : 'Normal';
+  const n = Math.abs(mode);
+  const word = mode > 0 ? (short ? 'adv' : 'Advantage') : (short ? 'dis' : 'Disadvantage');
+  return n > 1 ? `${word} ×${n}` : word;
+}
+
+function renderAdv() {
+  const advEl = $('#adv');
+  advEl.hidden = !SETS[setKey].layered;
+  advEl.dataset.mode = advMode > 0 ? 'adv' : advMode < 0 ? 'dis' : '';
+  $('#adv-label').textContent = advText(advMode);
+  $('#adv-btn').disabled = advMode >= MAX_LAYERS;
+  $('#dis-btn').disabled = advMode <= -MAX_LAYERS;
+  const countEl = $('#count');
+  countEl.hidden = SETS[setKey].layered || SETS[setKey].dice.length !== 1;
+  $('#count-label').textContent = `${diceCount} × ${SETS[setKey].label}`;
+  $('#count-minus').disabled = diceCount <= 1;
+  $('#count-plus').disabled = diceCount >= MAX_COUNT;
+}
+
+function setCount(n) {
+  diceCount = THREE.MathUtils.clamp(n, 1, MAX_COUNT);
+  store.set('dice-count', String(diceCount));
+  setDice(setKey);
+}
+
+function setAdv(mode) {
+  advMode = THREE.MathUtils.clamp(mode, -MAX_LAYERS, MAX_LAYERS);
+  store.set('dice-adv', String(advMode));
+  setDice(setKey);
 }
 
 function onCollide(d, e) {
@@ -352,6 +401,9 @@ function startShake(strength = 1) {
     state = 'shaking';
     resultEl.classList.remove('show');
     zoomOut();
+    // Each die gets its own sector of the compass, so dice fly apart instead of into each other.
+    const base = rand(0, Math.PI * 2), sector = (Math.PI * 2) / dice.length;
+    dice.forEach((d, i) => { d.throwAng = base + i * sector + rand(-0.3, 0.3) * sector; });
     for (const d of dice) {
       d.body.wakeUp();
       d.body.velocity.set(rand(-1, 1), 6, rand(-1, 1));
@@ -368,9 +420,8 @@ function release() {
   nudges = 0;
   for (const d of dice) {
     const b = d.body;
-    // Throw toward the middle of the table with plenty of spin.
-    // Throw hard in a random direction: the table is now 3x3 screens big.
-    const ang = rand(0, Math.PI * 2), speed = rand(4, 9);
+    // Throw hard along the die's own random direction (picked in startShake): the table is 3x3 screens big.
+    const ang = d.throwAng ?? rand(0, Math.PI * 2), speed = rand(4, 9);
     b.velocity.set(Math.cos(ang) * speed, rand(-6, -3), Math.sin(ang) * speed * 0.8);
     b.angularVelocity.set(rand(-20, 20), rand(-20, 20), rand(-20, 20));
   }
@@ -381,13 +432,17 @@ function finishRoll() {
   fitDice();
   const set = SETS[setKey];
   const values = dice.map((d) => readTop(d).value);
-  const total = set.total ? set.total(values) : values.join(' + ');
-  const detail = set.detail ? set.detail(values) : '';
+  const mode = set.layered ? advMode : 0;
+  const { total, detail } = set.result
+    ? set.result(values, mode)
+    : { total: values.reduce((s, v) => s + Number(v), 0), detail: values.length > 1 ? values.join(' + ') : '' };
+  const label = mode ? `${set.label} ${advText(mode, true)}`
+    : !set.layered && values.length > 1 ? `${values.length}${set.label}` : set.label;
   resultEl.innerHTML = `<span class="total">${total}</span>${detail ? `<span class="detail">${detail}</span>` : ''}`;
   resultEl.classList.add('show');
   navigator.vibrate?.(25);
   if (THEMES[themeKey].quack) playQuack();
-  history.unshift({ label: set.label, value: total });
+  history.unshift({ label, value: total });
   history.length = Math.min(history.length, 12);
   historyEl.innerHTML = history
     .map((h, i) => `<li class="${i === 0 ? 'latest' : ''}"><span>${h.label}</span>${h.value}</li>`)
@@ -404,7 +459,18 @@ function checkSettled(now) {
     nudges++;
     for (const d of cocked) {
       d.body.wakeUp();
-      d.body.velocity.set(rand(-1, 1) - d.body.position.x * 0.5, 3, rand(-1, 1));
+      // Hop away from the nearest other die, and back off a wall if it is pressed against one.
+      const p = d.body.position;
+      let push = new THREE.Vector2(rand(-1, 1), rand(-1, 1)), nearest = Infinity;
+      for (const o of dice) {
+        if (o === d) continue;
+        const away = new THREE.Vector2(p.x - o.body.position.x, p.z - o.body.position.z);
+        if (away.length() < nearest) { nearest = away.length(); push = away.setLength(1.5).add(push.multiplyScalar(0.5)); }
+      }
+      if (Math.abs(p.x) > bounds.x - 1.5) push.x -= Math.sign(p.x) * 2;
+      if (p.z > bounds.zNear - 1.5) push.y -= 2;
+      if (p.z < bounds.zFar + 1.5) push.y += 2;
+      d.body.velocity.set(push.x, 3, push.y);
       d.body.angularVelocity.set(rand(-6, 6), rand(-6, 6), rand(-6, 6));
     }
     return;
@@ -424,13 +490,15 @@ function frame() {
 
   if (state === 'shaking') {
     // Hold the dice in the air like a cupped hand: a spring toward a hover point plus random jolts.
-    dice.forEach((d, i) => {
+    // Several dice hover on a small ring, each on the side it will be thrown towards.
+    const ring = dice.length > 1 ? 0.45 + 0.2 * dice.length : 0;
+    dice.forEach((d) => {
       const b = d.body;
-      const tx = (i - (dice.length - 1) / 2) * 0.9;
+      const tx = Math.cos(d.throwAng) * ring, tz = 0.3 + Math.sin(d.throwAng) * ring;
       spring.set(
         (tx - b.position.x) * 60 - b.velocity.x * 6,
         (2.6 - b.position.y) * 60 - b.velocity.y * 6 - GRAVITY,
-        (0.3 - b.position.z) * 60 - b.velocity.z * 6,
+        (tz - b.position.z) * 60 - b.velocity.z * 6,
       );
       b.applyForce(spring);
       const j = 0.8 * intensity;
@@ -482,6 +550,12 @@ picker.addEventListener('click', (e) => {
   const b = e.target.closest('button');
   if (b) setDice(b.dataset.type);
 });
+
+$('#adv-btn').addEventListener('click', () => setAdv(advMode + 1));
+$('#dis-btn').addEventListener('click', () => setAdv(advMode - 1));
+$('#adv-label').addEventListener('click', () => setAdv(0));
+$('#count-minus').addEventListener('click', () => setCount(diceCount - 1));
+$('#count-plus').addEventListener('click', () => setCount(diceCount + 1));
 
 function renderSoundBtn() {
   soundBtn.textContent = soundOn ? '🔊' : '🔇';

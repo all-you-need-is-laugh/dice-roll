@@ -4,6 +4,9 @@
 
 **Live:** https://all-you-need-is-laugh.github.io/dice-roll/
 
+- For D4–D20, use **− / +** to throw up to 6 dice of that type at once (the result is their sum).
+- For **D%**, tap **Adv +** or **− Dis** to add advantage or disadvantage layers: each layer throws one more tens die,
+  and the result keeps the highest (advantage) or lowest (disadvantage) tens + ones. Tap the label to reset.
 - Tap **Roll** (or the die, or press Space) to roll.
 - On a phone, shake it: the die tumbles while you shake and settles when you stop.
   On iPhone, tap **Enable shake** first to allow motion access.

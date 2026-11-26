@@ -1,4 +1,4 @@
-const CACHE = 'dice-roll-v4';
+const CACHE = 'dice-roll-v5';
 const ASSETS = [
   './',
   './index.html',

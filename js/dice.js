@@ -41,11 +41,29 @@ export const SETS = {
   d100: {
     label: 'D%',
     dice: ['d100', 'd10ones'],
-    // 00 + 0 counts as 100.
-    total: ([tens, ones]) => Number(tens) + Number(ones) || 100,
-    detail: ([tens, ones]) => `${tens} + ${ones}`,
+    // Advantage / disadvantage layers each add one more tens die (see percentResult).
+    layered: true,
+    result: percentResult,
   },
 };
+
+/**
+ * D% result. `values` is every tens die followed by the ones die; `mode` > 0 is advantage
+ * (keep the highest tens + ones), < 0 is disadvantage (keep the lowest), 0 is a plain roll.
+ * 00 + 0 counts as 100, so it is compared as 100.
+ */
+function percentResult(values, mode = 0) {
+  const ones = values.at(-1);
+  const tens = values.slice(0, -1);
+  const totals = tens.map((t) => Number(t) + Number(ones) || 100);
+  let pick = 0;
+  totals.forEach((t, i) => {
+    if ((mode > 0 && t > totals[pick]) || (mode < 0 && t < totals[pick])) pick = i;
+  });
+  if (tens.length === 1) return { total: totals[0], detail: `${tens[0]} + ${ones}`, pick };
+  const list = tens.map((t, i) => (i === pick ? `<b>${t}</b>` : t)).join(', ');
+  return { total: totals[pick], detail: `${mode > 0 ? 'max' : 'min'}(${list}) + ${ones}`, pick };
+}
 
 /** Group the triangles of a three.js polyhedron into flat polygon faces. */
 function facesFromGeometry(geom) {

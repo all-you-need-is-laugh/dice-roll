@@ -61,6 +61,35 @@ h1 {
   color: #1b1b1b;
 }
 
+.stepper {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+}
+.stepper[hidden] { display: none; }
+
+.stepper button {
+  padding: 6px 12px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--chip);
+  color: var(--fg);
+  font-size: 0.85rem;
+  font-weight: 600;
+  font-family: inherit;
+  cursor: pointer;
+}
+.stepper button:disabled { opacity: 0.4; cursor: default; }
+#count button { min-width: 40px; font-size: 1rem; }
+#count-label { min-width: 5.5em; font-size: 0.9rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+#adv #adv-label { min-width: 9.5em; background: transparent; color: var(--muted); }
+#adv[data-mode="adv"] #adv-label { color: #5fd38d; }
+#adv[data-mode="dis"] #adv-label { color: #ff7b7b; }
+.stepper button:focus-visible { outline: 2px solid var(--fg); outline-offset: 2px; }
+#result .detail b { color: var(--fg); }
+
 #picker button:focus-visible, .actions button:focus-visible { outline: 2px solid var(--fg); outline-offset: 2px; }
 
 #stage {
