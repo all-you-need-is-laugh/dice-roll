@@ -31,23 +31,36 @@ const scene = new THREE.Scene();
 scene.background = new THREE.Color();
 scene.fog = new THREE.Fog(0x000000, 9, 18);
 
-const camera = new THREE.PerspectiveCamera(38, 1, 0.1, 100);
-camera.position.set(0, 6.6, 5.4);
-const lookAt = new THREE.Vector3(0, 0.2, 0.15);
-camera.lookAt(lookAt);
+const camera = new THREE.PerspectiveCamera(38, 1, 0.1, 200);
+
+// The camera always looks at the table from the same angle; only its focus point and distance change.
+const BASE_TARGET = new THREE.Vector3(0, 0.2, 0.15);
+const VIEW_OFFSET = new THREE.Vector3(0, 6.6, 5.4).sub(BASE_TARGET);
+const BASE_DIST = VIEW_OFFSET.length();
+const VIEW_DIR = VIEW_OFFSET.clone().normalize();
+const ZOOM_OUT = 3; // while rolling the camera sees 3x the width and height: a 3x3 screen area
+const cam = {
+  target: BASE_TARGET.clone(), dist: BASE_DIST, // current
+  goalTarget: BASE_TARGET.clone(), goalDist: BASE_DIST, // where it is heading
+  speed: 3,
+};
+function placeCamera(c, target, dist) {
+  c.position.copy(target).addScaledVector(VIEW_DIR, dist);
+  c.lookAt(target);
+  c.updateMatrixWorld();
+}
+placeCamera(camera, cam.target, cam.dist);
 
 scene.add(new THREE.HemisphereLight(0xffffff, 0x3a4560, 1.4));
 const sun = new THREE.DirectionalLight(0xffffff, 2.4);
-sun.position.set(2.5, 8, 3.5);
+const SUN_OFFSET = new THREE.Vector3(2.5, 8, 3.5);
 sun.castShadow = true;
 sun.shadow.mapSize.set(2048, 2048);
-sun.shadow.camera.left = sun.shadow.camera.bottom = -5;
-sun.shadow.camera.right = sun.shadow.camera.top = 5;
 sun.shadow.radius = 5;
-scene.add(sun);
+scene.add(sun, sun.target);
 
 const table = new THREE.Mesh(
-  new THREE.CircleGeometry(14, 64),
+  new THREE.CircleGeometry(40, 96),
   new THREE.MeshStandardMaterial({ roughness: 0.95, metalness: 0 }),
 );
 table.rotation.x = -Math.PI / 2;
@@ -84,9 +97,12 @@ const walls = [
 });
 let bounds = { x: 2.2, zNear: 2, zFar: -2 };
 
-function groundPoint(ndcX, ndcY) {
+// A second camera with the same lens, used to measure views without moving the real one.
+const probe = new THREE.PerspectiveCamera();
+
+function groundPoint(c, ndcX, ndcY) {
   const ray = new THREE.Raycaster();
-  ray.setFromCamera(new THREE.Vector2(ndcX, ndcY), camera);
+  ray.setFromCamera(new THREE.Vector2(ndcX, ndcY), c);
   const p = new THREE.Vector3();
   return ray.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), p) ? p : null;
 }
@@ -99,20 +115,87 @@ function resize() {
   const minHorizontal = THREE.MathUtils.degToRad(36);
   camera.fov = Math.max(36, THREE.MathUtils.radToDeg(2 * Math.atan(Math.tan(minHorizontal / 2) / (w / h))));
   camera.updateProjectionMatrix();
-  camera.updateMatrixWorld();
-  // Fit the walls to the visible part of the table (with a margin for the dice size).
-  const near = groundPoint(0.92, -0.92), far = groundPoint(0, 0.75), nearMid = groundPoint(0, -0.92);
+  probe.copy(camera);
+  // Walls go at the edges of the zoomed-out view (3x3 screens), so the dice have room to roll.
+  placeCamera(probe, BASE_TARGET, BASE_DIST * ZOOM_OUT);
+  const near = groundPoint(probe, 0.92, -0.92), far = groundPoint(probe, 0, 0.8), nearMid = groundPoint(probe, 0, -0.92);
   bounds = {
-    x: Math.max(1.6, Math.abs(near?.x ?? 2.2) - 0.15),
-    zNear: (nearMid?.z ?? 2.5) - 0.3,
-    zFar: Math.max(-4, (far?.z ?? -2.5) + 0.3),
+    x: Math.max(4, Math.abs(near?.x ?? 6.6) - 0.3),
+    zNear: (nearMid?.z ?? 7) - 0.4,
+    zFar: (far?.z ?? -7) + 0.4,
   };
+  if (state === 'idle') fitDice(true);
   walls[0].body.position.set(-bounds.x, 0, 0);
   walls[1].body.position.set(bounds.x, 0, 0);
   walls[2].body.position.set(0, 0, bounds.zFar);
   walls[3].body.position.set(0, 0, bounds.zNear);
 }
 new ResizeObserver(resize).observe(stage);
+
+// ---------- Camera moves ----------
+function zoomOut() {
+  cam.goalTarget.copy(BASE_TARGET);
+  cam.goalDist = BASE_DIST * ZOOM_OUT;
+  cam.speed = 4;
+}
+
+/** Aim at the dice and come as close as possible while keeping every die on screen. */
+function fitDice(instant = false) {
+  if (!dice.length) return;
+  const min = new THREE.Vector3(Infinity, 0, Infinity), max = new THREE.Vector3(-Infinity, 0, -Infinity);
+  for (const d of dice) {
+    min.x = Math.min(min.x, d.body.position.x); max.x = Math.max(max.x, d.body.position.x);
+    min.z = Math.min(min.z, d.body.position.z); max.z = Math.max(max.z, d.body.position.z);
+  }
+  const target = new THREE.Vector3((min.x + max.x) / 2, BASE_TARGET.y, (min.z + max.z) / 2 + BASE_TARGET.z);
+  const pts = dice.flatMap((d) => {
+    const p = d.body.position, r = d.radius;
+    return [[r, 0, 0], [-r, 0, 0], [0, 0, r], [0, 0, -r], [0, r * 1.2, 0]]
+      .map(([x, y, z]) => new THREE.Vector3(p.x + x, p.y + y, p.z + z));
+  });
+  probe.copy(camera);
+  const fits = (dist) => {
+    placeCamera(probe, target, dist);
+    // Leave room at the top for the result.
+    return pts.every((p) => {
+      const v = p.clone().project(probe);
+      return Math.abs(v.x) < 0.85 && v.y > -0.85 && v.y < 0.55;
+    });
+  };
+  let lo = BASE_DIST, hi = BASE_DIST * ZOOM_OUT;
+  if (!fits(lo)) {
+    for (let i = 0; i < 24; i++) {
+      const mid = (lo + hi) / 2;
+      if (fits(mid)) hi = mid; else lo = mid;
+    }
+    lo = hi;
+  }
+  cam.goalTarget.copy(target);
+  cam.goalDist = lo;
+  cam.speed = 2.2;
+  if (instant) { cam.target.copy(target); cam.dist = lo; }
+}
+
+function updateCamera(dt) {
+  const k = 1 - Math.exp(-dt * cam.speed);
+  cam.target.lerp(cam.goalTarget, k);
+  cam.dist += (cam.goalDist - cam.dist) * k;
+  placeCamera(camera, cam.target, cam.dist);
+  // Keep the shadow area matched to what is on screen.
+  const zoom = cam.dist / BASE_DIST;
+  sun.position.copy(cam.target).add(SUN_OFFSET);
+  sun.target.position.copy(cam.target);
+  const s = 4.5 * zoom;
+  const sc = sun.shadow.camera;
+  if (sc.right !== s) {
+    sc.left = sc.bottom = -s;
+    sc.right = sc.top = s;
+    sc.far = 30 + 10 * zoom;
+    sc.updateProjectionMatrix();
+  }
+  scene.fog.near = cam.dist + 2;
+  scene.fog.far = cam.dist * 2.2 + 6;
+}
 
 // ---------- Helpers ----------
 const X = new THREE.Vector3(1, 0, 0), Y = new THREE.Vector3(0, 1, 0), NEG_Z = new THREE.Vector3(0, 0, -1);
@@ -249,6 +332,7 @@ function setDice(key) {
   state = 'idle';
   resultEl.classList.remove('show');
   for (const b of picker.querySelectorAll('button')) b.setAttribute('aria-pressed', String(b.dataset.type === key));
+  fitDice(true);
 }
 
 function onCollide(d, e) {
@@ -267,6 +351,7 @@ function startShake(strength = 1) {
   if (state !== 'shaking') {
     state = 'shaking';
     resultEl.classList.remove('show');
+    zoomOut();
     for (const d of dice) {
       d.body.wakeUp();
       d.body.velocity.set(rand(-1, 1), 6, rand(-1, 1));
@@ -284,13 +369,16 @@ function release() {
   for (const d of dice) {
     const b = d.body;
     // Throw toward the middle of the table with plenty of spin.
-    b.velocity.set(rand(-2.5, 2.5) - b.position.x * 0.8, rand(-6, -3), rand(-1.5, 1.5) - (b.position.z - 0.2) * 0.8);
+    // Throw hard in a random direction: the table is now 3x3 screens big.
+    const ang = rand(0, Math.PI * 2), speed = rand(4, 9);
+    b.velocity.set(Math.cos(ang) * speed, rand(-6, -3), Math.sin(ang) * speed * 0.8);
     b.angularVelocity.set(rand(-20, 20), rand(-20, 20), rand(-20, 20));
   }
 }
 
 function finishRoll() {
   state = 'idle';
+  fitDice();
   const set = SETS[setKey];
   const values = dice.map((d) => readTop(d).value);
   const total = set.total ? set.total(values) : values.join(' + ');
@@ -368,6 +456,7 @@ function frame() {
 
   if (state === 'rolling') checkSettled(now);
 
+  updateCamera(dt);
   renderer.render(scene, camera);
   requestAnimationFrame(frame);
 }
