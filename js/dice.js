@@ -148,6 +148,30 @@ function drawDuck(ctx, s, body) {
   ctx.fill();
 }
 
+const EMOJI_FONT = '"Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", "Twemoji Mozilla", sans-serif';
+let emojiDuckOk = null;
+/** True when this device draws 🦆 as a colour emoji on a canvas (else we draw our own duck). */
+function emojiDuck() {
+  if (emojiDuckOk !== null) return emojiDuckOk;
+  try {
+    const c = document.createElement('canvas');
+    c.width = c.height = 32;
+    const ctx = c.getContext('2d', { willReadFrequently: true });
+    ctx.textBaseline = 'middle';
+    ctx.font = `28px ${EMOJI_FONT}`;
+    ctx.fillText('🦆', 2, 16);
+    const px = ctx.getImageData(0, 0, 32, 32).data;
+    let coloured = 0;
+    for (let i = 0; i < px.length; i += 4) {
+      if (px[i + 3] > 100 && Math.max(px[i], px[i + 1], px[i + 2]) - Math.min(px[i], px[i + 1], px[i + 2]) > 40) coloured++;
+    }
+    emojiDuckOk = coloured > 20; // a missing glyph is a plain black box or nothing at all
+  } catch {
+    emojiDuckOk = false;
+  }
+  return emojiDuckOk;
+}
+
 function makeLabelTexture(labels, color, ink, renderer, duck) {
   const size = 256;
   const canvas = document.createElement('canvas');
@@ -158,8 +182,16 @@ function makeLabelTexture(labels, color, ink, renderer, duck) {
   if (duck) {
     ctx.save();
     ctx.translate(duck.x, duck.y);
-    ctx.globalAlpha = 0.55;
-    drawDuck(ctx, duck.size, duck.ink);
+    if (emojiDuck()) {
+      ctx.globalAlpha = 0.5;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.font = `${duck.size * 0.95}px ${EMOJI_FONT}`;
+      ctx.fillText('🦆', 0, duck.size * 0.04);
+    } else {
+      ctx.globalAlpha = 0.55;
+      drawDuck(ctx, duck.size, duck.ink);
+    }
     ctx.restore();
   }
   ctx.fillStyle = ink;

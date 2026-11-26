@@ -9,6 +9,8 @@
   and the result keeps the highest (advantage) or lowest (disadvantage) tens + ones. Tap the label to reset.
 - Tap **Roll** (or the die, or press Space) to roll.
 - On a phone, shake it: the die tumbles while you shake and settles when you stop.
+- 📦 switches the rolling style: dice lying in a box (shaking moves the box, the dice roll on and stop by themselves;
+  Roll gives the box a few strong knocks) or the default throw (dice are held in the air, then thrown).
   On iPhone, tap **Enable shake** first to allow motion access.
 - Installable and works offline.
 

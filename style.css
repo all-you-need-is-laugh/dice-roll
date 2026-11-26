@@ -204,8 +204,8 @@ header { position: relative; }
   cursor: pointer;
 }
 
-#theme-btn { opacity: 0.6; }
-#theme-btn[aria-pressed="true"] { opacity: 1; background: var(--accent); }
+#theme-btn, #mode-btn { opacity: 0.6; }
+#theme-btn[aria-pressed="true"], #mode-btn[aria-pressed="true"] { opacity: 1; background: var(--accent); }
 .icon-btn:focus-visible { outline: 2px solid var(--fg); outline-offset: 2px; }
 
 /* Duck theme: pond colours, rubber-duck yellow accent. */

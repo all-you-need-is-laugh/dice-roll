@@ -13,6 +13,7 @@ const hintEl = $('#hint');
 const picker = $('#picker');
 const soundBtn = $('#sound-btn');
 const themeBtn = $('#theme-btn');
+const modeBtn = $('#mode-btn');
 
 const store = {
   get(k) { try { return localStorage.getItem(k); } catch { return null; } },
@@ -279,6 +280,8 @@ const fromUrl = new URLSearchParams(location.search).get('die');
 if (fromUrl && SETS[fromUrl]) setKey = fromUrl;
 let themeKey = THEMES[store.get('dice-theme')] ? store.get('dice-theme') : 'classic';
 let soundOn = store.get('dice-sound') !== 'off';
+// Rolling style: false = held in the air and thrown, true = dice lying in a box that gets shaken.
+let boxMode = store.get('dice-mode') === 'box';
 // D% advantage layers: > 0 advantage, < 0 disadvantage; each layer adds a tens die.
 const MAX_LAYERS = 4;
 let advMode = THREE.MathUtils.clamp(Math.trunc(Number(store.get('dice-adv')) || 0), -MAX_LAYERS, MAX_LAYERS);
@@ -433,10 +436,82 @@ function startShake(strength = 1) {
   lastShake = performance.now();
 }
 
+// ---------- Box mode ----------
+// The dice lie in a box the size of the walled table (3x3 screens). Shaking moves the box: the dice
+// feel the opposite (inertial) push and roll on by themselves; nothing holds or throws them.
+const BOX_SCALE = -GRAVITY / 9.81; // m/s² from the phone -> world units
+const boxAccel = new CANNON.Vec3();
+let boxAccelT = 0;
+let jolts = []; // { t, ang } scheduled box knocks for the Roll button
+let lastJoltAng = 0;
+
+function startBoxShake() {
+  if (state !== 'shaking') {
+    state = 'shaking';
+    resultEl.classList.remove('show');
+    zoomOut();
+    for (const d of dice) d.body.wakeUp();
+  }
+  lastShake = performance.now();
+}
+
+/** The Roll button in box mode: several strong knocks of the box in changing directions. */
+function boxRoll() {
+  const now = performance.now();
+  startBoxShake();
+  lastJoltAng = rand(0, Math.PI * 2);
+  jolts = [0, 150, 300, 450].map((t) => ({ t: now + t }));
+  lastShake = now + 450;
+}
+
+function applyJolt() {
+  // Each knock turns at least 60° from the previous one, so the dice keep tumbling.
+  const ang = (lastJoltAng += rand(Math.PI / 3, (Math.PI * 5) / 3));
+  const speed = rand(7, 10), up = rand(3, 6);
+  for (const d of dice) {
+    const b = d.body;
+    b.wakeUp();
+    // The box moves one way, so the dice slide the other way, all together (with a little spread).
+    b.velocity.x += Math.cos(ang) * speed * rand(0.85, 1.15);
+    b.velocity.z += Math.sin(ang) * speed * 0.8 * rand(0.85, 1.15);
+    b.velocity.y += up * rand(0.85, 1.15);
+    b.angularVelocity.x += rand(-10, 10);
+    b.angularVelocity.y += rand(-10, 10);
+    b.angularVelocity.z += rand(-10, 10);
+  }
+}
+
+function boxShakeFrame(now) {
+  while (jolts.length && now >= jolts[0].t) { jolts.shift(); applyJolt(); }
+  // The phone's own acceleration, felt as an inertial force by every die.
+  if (now - boxAccelT < 120) {
+    const f = new CANNON.Vec3();
+    boxAccel.scale(-BOX_SCALE, f);
+    const m = f.length(), max = 160;
+    if (m > max) f.scale(max / m, f);
+    // A shaken box floor is never perfectly flat: dice on it get bumped up and set spinning,
+    // otherwise they would only slide and never change face.
+    const k = Math.min(1, m / 80);
+    for (const d of dice) {
+      const b = d.body;
+      b.wakeUp();
+      b.applyForce(f.scale(b.mass));
+      if (b.position.y < d.radius * 1.05 && Math.random() < 0.12) {
+        b.velocity.y += rand(2, 4.5) * k;
+        b.angularVelocity.x += rand(-12, 12) * k;
+        b.angularVelocity.y += rand(-6, 6) * k;
+        b.angularVelocity.z += rand(-12, 12) * k;
+      }
+    }
+  }
+}
+
 function release() {
   state = 'rolling';
   rollStart = performance.now();
   nudges = 0;
+  jolts = [];
+  if (boxMode) return; // box mode: the dice simply keep the energy they have
   for (const d of dice) {
     const b = d.body;
     // Throw hard along the die's own random direction (picked in startShake): the table is 3x3 screens big.
@@ -507,7 +582,10 @@ function frame() {
   const dt = Math.min((now - prev) / 1000, 0.05);
   prev = now;
 
-  if (state === 'shaking') {
+  if (state === 'shaking' && boxMode) {
+    boxShakeFrame(now);
+    if (now - lastShake > 380) release();
+  } else if (state === 'shaking') {
     // Hold the dice in the air like a cupped hand: a spring toward a hover point plus random jolts.
     // Each die hovers above the spot it was picked up from.
     dice.forEach((d) => {
@@ -550,6 +628,7 @@ function frame() {
 // ---------- Input ----------
 function roll() {
   unlockAudio();
+  if (boxMode) { boxRoll(); return; }
   startShake(1);
   lastShake = performance.now() + 350; // rattle a moment before the throw
 }
@@ -586,6 +665,19 @@ soundBtn.addEventListener('click', () => {
   unlockAudio();
   renderSoundBtn();
 });
+function renderModeBtn() {
+  modeBtn.setAttribute('aria-pressed', String(boxMode));
+  const label = boxMode ? 'Rolling: dice in a box (tap for throw)' : 'Rolling: throw (tap for dice in a box)';
+  modeBtn.setAttribute('aria-label', label);
+  modeBtn.title = label;
+}
+modeBtn.addEventListener('click', () => {
+  boxMode = !boxMode;
+  store.set('dice-mode', boxMode ? 'box' : 'throw');
+  // A shake in progress just ends; the dice roll on with what they have.
+  if (state === 'shaking') { state = 'rolling'; rollStart = performance.now(); nudges = 0; jolts = []; }
+  renderModeBtn();
+});
 themeBtn.addEventListener('click', () => {
   themeKey = themeKey === 'ducks' ? 'classic' : 'ducks';
   store.set('dice-theme', themeKey);
@@ -599,18 +691,29 @@ themeBtn.addEventListener('click', () => {
 const gravity = new THREE.Vector3();
 let gravityInit = false;
 function onMotion(e) {
-  let mag = null;
+  const lin = new THREE.Vector3();
   const a = e.acceleration;
   if (a && a.x != null) {
-    mag = Math.hypot(a.x, a.y, a.z);
+    lin.set(a.x, a.y, a.z);
   } else if (e.accelerationIncludingGravity?.x != null) {
     const g = e.accelerationIncludingGravity;
     if (!gravityInit) { gravity.set(g.x, g.y, g.z); gravityInit = true; }
     gravity.lerp(new THREE.Vector3(g.x, g.y, g.z), 0.1);
-    mag = Math.hypot(g.x - gravity.x, g.y - gravity.y, g.z - gravity.z);
+    lin.set(g.x - gravity.x, g.y - gravity.y, g.z - gravity.z);
+  } else {
+    return;
   }
-  if (mag == null) return;
+  const mag = lin.length();
   hintEl.hidden = false;
+  if (boxMode) {
+    // Screen right -> table right, screen top -> far side of the table, out of the screen -> up.
+    if (mag > 6) {
+      boxAccel.set(lin.x, lin.z, -lin.y);
+      boxAccelT = performance.now();
+      startBoxShake();
+    }
+    return;
+  }
   if (mag > 11) startShake(mag / 18);
 }
 
@@ -632,6 +735,7 @@ if (touchDevice && typeof DeviceMotionEvent !== 'undefined' && typeof DeviceMoti
 
 // ---------- Go ----------
 renderSoundBtn();
+renderModeBtn();
 applyTheme();
 resize();
 setDice(setKey);
