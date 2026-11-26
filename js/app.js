@@ -401,9 +401,28 @@ function startShake(strength = 1) {
     state = 'shaking';
     resultEl.classList.remove('show');
     zoomOut();
-    // Each die gets its own sector of the compass, so dice fly apart instead of into each other.
-    const base = rand(0, Math.PI * 2), sector = (Math.PI * 2) / dice.length;
-    dice.forEach((d, i) => { d.throwAng = base + i * sector + rand(-0.3, 0.3) * sector; });
+    // Each die is picked up where it lies (nothing gathers in the middle) and gets its own random
+    // throw direction, re-drawn if it would aim at a nearby die or straight into a close wall.
+    for (const d of dice) {
+      d.hover = {
+        x: THREE.MathUtils.clamp(d.body.position.x, -bounds.x + 2, bounds.x - 2),
+        z: THREE.MathUtils.clamp(d.body.position.z, bounds.zFar + 2, bounds.zNear - 2),
+      };
+    }
+    for (const d of dice) {
+      for (let tries = 0; tries < 30; tries++) {
+        d.throwAng = rand(0, Math.PI * 2);
+        const dx = Math.cos(d.throwAng), dz = Math.sin(d.throwAng);
+        const end = { x: d.hover.x + dx * 3, z: d.hover.z + dz * 3 };
+        const intoWall = Math.abs(end.x) > bounds.x - 1 || end.z > bounds.zNear - 1 || end.z < bounds.zFar + 1;
+        const atDie = dice.some((o) => {
+          if (o === d) return false;
+          const ox = o.hover.x - d.hover.x, oz = o.hover.z - d.hover.z, dist = Math.hypot(ox, oz);
+          return dist < 4 && (ox * dx + oz * dz) / (dist || 1) > 0.5; // within 60° of a neighbour
+        });
+        if (!intoWall && !atDie) break;
+      }
+    }
     for (const d of dice) {
       d.body.wakeUp();
       d.body.velocity.set(rand(-1, 1), 6, rand(-1, 1));
@@ -490,11 +509,10 @@ function frame() {
 
   if (state === 'shaking') {
     // Hold the dice in the air like a cupped hand: a spring toward a hover point plus random jolts.
-    // Several dice hover on a small ring, each on the side it will be thrown towards.
-    const ring = dice.length > 1 ? 0.45 + 0.2 * dice.length : 0;
+    // Each die hovers above the spot it was picked up from.
     dice.forEach((d) => {
       const b = d.body;
-      const tx = Math.cos(d.throwAng) * ring, tz = 0.3 + Math.sin(d.throwAng) * ring;
+      const tx = d.hover.x, tz = d.hover.z;
       spring.set(
         (tx - b.position.x) * 60 - b.velocity.x * 6,
         (2.6 - b.position.y) * 60 - b.velocity.y * 6 - GRAVITY,
